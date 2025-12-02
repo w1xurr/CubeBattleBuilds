@@ -1,0 +1,97 @@
+name: Build AppImage
+
+# КОГДА ЗАПУСКАТЬ:
+on:
+  push:
+    tags:
+      - 'v*'  # Запуск при создании тега v1.0, v1.1 и т.д.
+  release:
+    types: [published]  # При создании релиза на GitHub
+
+# ПЕРЕМЕННЫЕ (удобно менять версии):
+env:
+  GODOT_VERSION: '4.2.1'
+  PROJECT_NAME: 'MyGame'
+  EXPORT_NAME: 'linux_x86_64'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest  # ОС для сборки
+    
+    steps:
+    # ШАГ 1: Забираем код с репозитория
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      
+    # ШАГ 2: Скачиваем Godot (замени версию на свою!)
+    - name: Download Godot
+      run: |
+        wget https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}-stable/Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
+        unzip Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64.zip
+        chmod +x Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64
+        mv Godot_v${{ env.GODOT_VERSION }}-stable_linux.x86_64 godot
+        
+    # ШАГ 3: Экспортируем проект
+    - name: Export project
+      run: |
+        # Создаем папку для сборки
+        mkdir -p build
+        
+        # Экспортируем игру
+        ./godot --headless --export-release "${{ env.EXPORT_NAME }}" build/${{ env.PROJECT_NAME }}
+        
+    # ШАГ 4: Создаем структуру AppDir
+    - name: Prepare AppDir
+      run: |
+        mkdir -p AppDir/usr/share/icons
+        
+        # Копируем бинарник
+        cp build/${{ env.PROJECT_NAME }} AppDir/
+        
+        # Копируем иконку (убедись что она есть в проекте!)
+        cp icon.png AppDir/
+        cp icon.png AppDir/usr/share/icons/
+        
+        # Создаем AppRun (запускатор)
+        echo '#!/bin/bash
+        HERE="$(dirname "$(readlink -f "${0}")")"
+        cd "$HERE"
+        ./'"${{ env.PROJECT_NAME }}"' "$@"' > AppDir/AppRun
+        chmod +x AppDir/AppRun
+        
+        # Создаем .desktop файл (для меню приложений)
+        cat > AppDir/${{ env.PROJECT_NAME }}.desktop <<EOF
+        [Desktop Entry]
+        Name=${{ env.PROJECT_NAME }}
+        Comment=Awesome Game
+        Exec=AppRun
+        Icon=icon
+        Terminal=false
+        Type=Application
+        Categories=Game;
+        StartupNotify=true
+        EOF
+        
+    # ШАГ 5: Скачиваем инструмент для сборки AppImage
+    - name: Get appimagetool
+      run: |
+        wget https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+        chmod +x appimagetool-x86_64.AppImage
+        
+    # ШАГ 6: Собираем AppImage
+    - name: Create AppImage
+      run: |
+        # Запускаем сборку
+        ARCH=x86_64 ./appimagetool-x86_64.AppImage AppDir ${{ env.PROJECT_NAME }}-x86_64.AppImage
+        
+        # Проверяем размер
+        ls -lh *.AppImage
+        
+    # ШАГ 7: Загружаем AppImage к релизу
+    - name: Upload AppImage to Release
+      uses: softprops/action-gh-release@v1
+      with:
+        files: |
+          ${{ env.PROJECT_NAME }}-x86_64.AppImage
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Автоматический токен от GitHub
